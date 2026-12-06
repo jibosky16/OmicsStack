@@ -88,7 +88,7 @@ detected_pkgs <- sort(unique(unlist(lapply(r_files, scan_r_file), use.names = FA
 
 # Filter out obvious non-package tokens from CSS pseudo selectors or common symbols
 # that can appear in ui.R style strings.
-ignored_tokens <- c("input", "summary", "th", "wtHolder", "metab_summary", "glyco_summary", "pkg", "pkg_name")
+ignored_tokens <- c("input", "summary", "th", "wtHolder", "metab_summary", "glyco_summary", "pkg", "pkg_name", "fall")
 detected_pkgs <- setdiff(detected_pkgs, ignored_tokens)
 
 base_and_recommended <- rownames(installed.packages(priority = c("base", "recommended")))

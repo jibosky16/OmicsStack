@@ -174,6 +174,7 @@ COPY omics-dashboard.css /srv/shiny-server/omics/omics-dashboard.css
 COPY scripts/ /srv/shiny-server/omics/scripts/
 COPY *.R /srv/shiny-server/omics/
 COPY sample_data/ /srv/shiny-server/omics/sample_data/
+COPY metabolites.db /srv/shiny-server/omics/metabolites.db
 
 # Build-time package audit (creates file if missing)
 RUN if [ -f /srv/shiny-server/omics/scripts/packages.R ]; then \

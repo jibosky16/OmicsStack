@@ -507,7 +507,16 @@ server <- function(input, output, session) {
   # Load MOFA Model (dedicated ID: the ML tab has its own load_model_btn)
   observeEvent(input$load_mofa_model_btn, {
     req(input$load_model_file)
-    
+
+    # Security warning: RDS deserialization can execute arbitrary code.
+    # Only load model files from trusted sources.
+    showNotification(
+      "\U0001F6A8 Security: Loading a model file deserializes R objects via readRDS(),
+      which can execute arbitrary code embedded in the file. Only load models from
+      trusted sources.",
+      type = "warning", duration = 10
+    )
+
     # Get the file path
     file_path <- input$load_model_file$datapath
     file_name <- input$load_model_file$name
@@ -580,7 +589,15 @@ server <- function(input, output, session) {
   # Load DIABLO Model
   observeEvent(input$load_diablo_model_btn, {
     req(input$load_diablo_model_file)
-    
+
+    # Security warning: RDS deserialization can execute arbitrary code.
+    showNotification(
+      "\U0001F6A8 Security: Loading a model file deserializes R objects via readRDS(),
+      which can execute arbitrary code embedded in the file. Only load models from
+      trusted sources.",
+      type = "warning", duration = 10
+    )
+
     # Get the file path
     file_path <- input$load_diablo_model_file$datapath
     file_name <- input$load_diablo_model_file$name
@@ -7141,10 +7158,7 @@ server <- function(input, output, session) {
         
         if(any(has_na)) {
           if (!identical(input$missing_value_strategy, "impute")) {
-            if (!is.null(session)) showNotification(paste("Quantile normalization requires complete data.",
-                                   "Please select 'Impute missing values' in preprocessing options or remove every row with missing values before proceeding."),
-                             type = "error", duration = 10)
-            return(data)  # Return original data without normalization
+            if (!is.null(session)) stop(paste("Quantile normalization requires complete data. Please select 'Impute missing values' in preprocessing options or remove every row with missing values before proceeding."))
           }
           
           if (!is.null(session)) showNotification("Using selected imputation method before quantile normalization.", type = "message")
@@ -7164,7 +7178,7 @@ server <- function(input, output, session) {
         as.data.frame(normalized_matrix)
       }, error = function(e) {
         if (!is.null(session)) showNotification(paste("Error in quantile normalization:", e$message), type = "error")
-        data
+        stop(e)
       })
     } else if (method == "pqn") {
       # Probabilistic Quotient Normalization (PQN)
@@ -7177,10 +7191,12 @@ server <- function(input, output, session) {
         # Check for missing values - PQN requires complete data for proper reference calculation
         has_na <- is.na(data_for_pqn)
         if(any(has_na)) {
-          if (!is.null(session)) showNotification(paste("PQN normalization requires complete data for optimal results.",
-                                 "Please handle missing values using the Missing Value Handling options before applying PQN normalization."),
-                           type = "error", duration = 10)
-          return(data)  # Return original data without normalization
+          if (!identical(input$missing_value_strategy, "impute")) {
+            stop(paste("PQN normalization requires complete data. Please select 'Impute missing values' in preprocessing options or remove every row with missing values before applying PQN."))
+          }
+
+          if (!is.null(session)) showNotification("Using selected imputation method before PQN normalization.", type = "message")
+          # imputation will have been performed in preprocessing step
         }
         
         # Step 1: Calculate reference spectrum (median of all samples)
@@ -7227,7 +7243,7 @@ server <- function(input, output, session) {
       }, error = function(e) {
         if (!is.null(session)) showNotification(paste("Error in PQN normalization:", e$message), type = "error")
         cat("Error in PQN normalization:", e$message, "\n")
-        data
+        stop(e)
       })
     } else if (method == "vsn") {
       # Variance stabilizing normalization with better error handling
@@ -7241,10 +7257,7 @@ server <- function(input, output, session) {
         # Handle missing values - VSN often can't handle NAs well
         if(any(is.na(data_for_vsn))) {
           if (!identical(input$missing_value_strategy, "impute")) {
-            if (!is.null(session)) showNotification(paste("VSN normalization requires complete data.",
-                                   "Please select 'Impute missing values' in preprocessing options or remove every row with missing values before proceeding."),
-                             type = "error", duration = 10)
-            return(data)  # Return original data without normalization
+            if (!is.null(session)) stop(paste("VSN normalization requires complete data. Please select 'Impute missing values' in preprocessing options or remove every row with missing values before proceeding."))
           }
           
           if (!is.null(session)) showNotification("Using selected imputation method before VSN normalization.", type = "message")
@@ -7258,7 +7271,7 @@ server <- function(input, output, session) {
         result
       }, error = function(e) {
         if (!is.null(session)) showNotification(paste("Error in VSN normalization:", e$message), type = "error")
-        data
+        stop(e)
       })
     } else if (method == "cyclic_loess") {
       # Cyclic Loess normalization using limma
@@ -7270,10 +7283,7 @@ server <- function(input, output, session) {
         # Handle missing values before normalization
         if(any(has_na)) {
           if (!identical(input$missing_value_strategy, "impute")) {
-            if (!is.null(session)) showNotification(paste("Cyclic loess normalization requires complete data.",
-                                   "Please select 'Impute missing values' in preprocessing options or remove every row with missing values before proceeding."),
-                             type = "error", duration = 10)
-            return(data)  # Return original data without normalization
+            if (!is.null(session)) stop(paste("Cyclic loess normalization requires complete data. Please select 'Impute missing values' in preprocessing options or remove every row with missing values before proceeding."))
           }
           
           if (!is.null(session)) showNotification("Using selected imputation method before cyclic loess normalization.",
@@ -7299,7 +7309,7 @@ server <- function(input, output, session) {
         as.data.frame(normalized_matrix)
       }, error = function(e) {
         if (!is.null(session)) showNotification(paste("Error in cyclic loess normalization:", e$message), type = "error")
-        data
+        stop(e)
       })
     } else {
       normalized_data <- data
@@ -8156,6 +8166,12 @@ server <- function(input, output, session) {
       tryCatch({
         result <- perform_batch_correction(data, batch_info, current_method,
                                            group_info, covariates)
+
+        # Guard: some methods silently return the input unchanged on failure (no throw).
+        # Treat "no change" as a failed method so it is not labeled "completed".
+        if (!is.null(result) && !is.list(result) && identical(result, as.matrix(data))) {
+          stop(paste0(current_method, " batch correction returned the input data unchanged; no correction was applied."))
+        }
         
         # If we get here without error, return success
         if(current_method != method) {
@@ -8573,8 +8589,8 @@ server <- function(input, output, session) {
           data_no_na <- data
         }
         
-        # Transpose data for SVA (SVA expects samples as rows)
-        data_t <- t(data_no_na)
+        # SVA expects features x samples (probes x samples): do NOT transpose.
+        data_t <- data_no_na
         
         # Create model matrices
         # Full model with biological variables (if provided)
@@ -8645,8 +8661,8 @@ server <- function(input, output, session) {
           # Use limma's removeBatchEffect with SVs as covariates
           corrected_t <- limma::removeBatchEffect(data_t, covariates = svobj$sv, design = mod)
           
-          # Transpose back to original format
-          corrected <- t(corrected_t)
+          # Data is already in features x samples format; no transpose back needed.
+          corrected <- corrected_t
           rownames(corrected) <- orig_rownames
           colnames(corrected) <- orig_colnames
           
@@ -9922,6 +9938,16 @@ server <- function(input, output, session) {
     log2_timing <- input$log2_norm_timing %||% "none"
     is_log2_after <- (log2_timing == "after" || log2_timing == "after_pseudo")
     is_vsn_method <- (input$normalization == "vsn")
+    
+    # Track feature scaling: z-score / pareto / mean-center rescale each feature
+    # to mean=0, sd=1 (or similar). Fold changes computed on scaled data are
+    # neither meaningful log-ratios nor linear ratios, so we must NOT treat
+    # scaled data as log-scale.
+    is_scaled <- (!is.null(input$feature_scaling) &&
+                  nzchar(input$feature_scaling) &&
+                  input$feature_scaling != "none")
+    
+    if (is_scaled) return(FALSE)
     
     return(is_log2_after || is_vsn_method)
   }
@@ -52754,8 +52780,8 @@ get_legend_grid_layout <- function(n_items) {
           mice_result <- mice::mice(t_mat, m = m, maxit = maxit, method = "pmm", printFlag = FALSE)
           # Get the complete dataset (using the first imputation)
           completed <- mice::complete(mice_result, 1)
-          # Transpose back to original orientation
-          mat <<- t(completed)
+          # Transpose back to original orientation (assign to local mat so it is returned)
+        mat <- t(completed)
         }, error = function(e) {
           warning("Error in MICE imputation: ", e$message, ". Falling back to row means.")
           # Fall back to mean imputation on the original matrix
@@ -60921,7 +60947,15 @@ get_legend_grid_layout <- function(n_items) {
   # Load model observer
   observeEvent(input$load_model_btn, {
     req(input$model_file_upload)
-    
+
+    # Security warning: RDS deserialization can execute arbitrary code.
+    showNotification(
+      "\U0001F6A8 Security: Loading a model file deserializes R objects via readRDS(),
+      which can execute arbitrary code embedded in the file. Only load models from
+      trusted sources.",
+      type = "warning", duration = 10
+    )
+
     tryCatch({
       if (exists("load_ml_model")) {
         model_package <- load_ml_model(input$model_file_upload$datapath)
@@ -72232,7 +72266,23 @@ HOW-TO-RUN-IT RULE: Whenever you recommend an analysis, plot, or preprocessing s
     
     # Capture context snapshot for this request
     context_info <- isolate(get_context_info())
-    
+
+    # Disclosure: warn the user that analysis context will be sent to an external
+    # AI provider (Anthropic / Google / Ollama / OpenRouter / Groq). Users working
+    # with protected or privileged data should not proceed if that is a concern.
+    showNotification(
+      paste0(
+        "\U0001F6A8 Privacy notice: This chat sends your analysis context (feature names, ",
+        "group names/sizes, metadata columns, and top significant features with p-values, ",
+        "log2FC and group means) to an external AI provider (",
+        paste(isolate(ai_cfg$ai_order %||% c("claude","gemini","ollama","openrouter","groq")),
+              collapse = ", "),
+        "). Do not send sensitive, protected, or privileged data unless you have consented ",
+        "to share it with the provider. Keys are stored only in this session."
+      ),
+      type = "warning", duration = 10
+    )
+
     # Flag to track if request was cancelled
     values$jibosky_cancelled <- FALSE
     
